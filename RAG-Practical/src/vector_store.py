@@ -25,6 +25,18 @@ def main():
     index = faiss.IndexFlatIP(dimension)
     index.add(np.ascontiguousarray(embeddings, dtype=np.float32))
 
+    # Validate embedding values
+    if not np.isfinite(embeddings).all():
+        raise ValueError("Embeddings contain NaN or infinity.")
+
+    # Verify L2 normalization
+    norms = np.linalg.norm(embeddings, axis=1)
+
+    if not np.allclose(norms, 1.0, atol=1e-5):
+        raise ValueError("Embeddings are not normalized.")
+
+    print("Embedding normalization: PASSED")
+    
     faiss.write_index(index, str(INDEX_PATH))
 
     print(f"Vectors indexed: {index.ntotal}")

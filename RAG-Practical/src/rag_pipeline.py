@@ -3,7 +3,10 @@ import json
 import faiss
 
 from sentence_transformers import SentenceTransformer
-
+from src.response_validator import (
+    validate_response,
+    SAFE_FALLBACK,
+)
 from src.security import prepare_for_llm
 from src.retrieval_v1 import (
     BASE_DIR,
@@ -15,6 +18,7 @@ from src.retrieval_v1 import (
     retrieve,
 )
 from src.prompt_builder import build_prompt
+from src.llm_client import generate_answer
 
 
 def load_resources():
@@ -81,7 +85,12 @@ def build_rag_prompt(question, model, index, chunks):
 
     # Extract actual text returned by FAISS retrieval
     context_chunks = [
-        result["text"]
+        (
+            f"Source: {result['source']}\n"
+            f"Page: {result.get('page', 'Unknown')}\n"
+            f"Chunk ID: {result['chunk_id']}\n"
+            f"Content: {result['text']}"
+        )
         for result in relevant_results
     ]
 
@@ -93,13 +102,8 @@ def build_rag_prompt(question, model, index, chunks):
 
     return prompt, relevant_results
 
-
-def main():
-    model, index, chunks = load_resources()
-
-    question = input(
-        "\nAsk a question about the bank policy: "
-    )
+def generate_rag_answer(question, model, index, chunks):
+    """Retrieve context, generate and validate an LLM answer."""
 
     prompt, results = build_rag_prompt(
         question,
@@ -108,24 +112,52 @@ def main():
         chunks,
     )
 
+    # Skip LLM when no relevant context exists.
     if prompt is None:
-        print(
-            "\nNo relevant information found "
-            "in the available documents."
-        )
-        return
+        return SAFE_FALLBACK, []
 
-    print("\n========== ACTUAL RETRIEVED CONTEXT ==========")
+    # Generate answer using Gemini.
+    answer = generate_answer(prompt)
+
+    # Validate the generated answer.
+    is_valid, reason = validate_response(
+        answer,
+        results,
+    )
+
+    print("\n========== RESPONSE VALIDATION ==========")
+    print(f"Status: {'PASSED' if is_valid else 'FAILED'}")
+    print(f"Reason: {reason}")
+
+    # Block invalid responses.
+    if not is_valid:
+        return SAFE_FALLBACK, []
+
+    return answer, results
+def main():
+    model, index, chunks = load_resources()
+
+    question = input(
+        "\nAsk a question about the bank policy: "
+    )
+
+    answer, results = generate_rag_answer(
+        question,
+        model,
+        index,
+        chunks,
+    )
+
+    print("\n========== RETRIEVED SOURCES ==========")
 
     for result in results:
         print(f"\nChunk ID: {result['chunk_id']}")
         print(f"Source: {result['source']}")
+        print(f"Page: {result.get('page', 'Unknown')}")
         print(f"Score: {result['score']:.4f}")
-        print(f"Text: {result['text']}")
 
-    print("\n========== FINAL GENERATED PROMPT ==========\n")
-    print(prompt)
-
+    print("\n========== FINAL AI ANSWER ==========\n")
+    print(answer)
 
 if __name__ == "__main__":
     main()
